@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Teto Mansion 3D: Ajustado</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        body { margin: 0; overflow: hidden; background: #87CEEB; font-family: 'Arial', sans-serif; }
+        #ui { position: absolute; top: 10px; left: 10px; color: white; text-shadow: 2px 2px #000; z-index: 10; pointer-events: none; }
+        #stamina-bar { width: 180px; height: 12px; background: rgba(0,0,0,0.5); border: 2px solid #fff; border-radius: 6px; }
+        #stamina-fill { width: 100%; height: 100%; background: #00ffcc; }
+        
+        /* Controles ajustados para Tablet */
+        .controls { position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: space-between; padding: 0 30px; box-sizing: border-box; z-index: 20; pointer-events: none; }
+        .touch-btn { width: 90px; height: 90px; background: rgba(255,255,255,0.4); border: 3px solid #fff; border-radius: 50%; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; pointer-events: auto; user-select: none; -webkit-tap-highlight-color: transparent; }
+        #joystick-zone { width: 140px; height: 140px; background: rgba(255,255,255,0.2); border-radius: 50%; border: 3px dashed #ff66b2; pointer-events: auto; position: relative; }
+        
+        #menu { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #ffcce6; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; }
+        .start-btn { padding: 20px 40px; font-size: 24px; background: #ff66b2; color: white; border: none; border-radius: 15px; box-shadow: 0 5px #c24d87; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <h2 style="margin:0">🥖 Encontradas: <span id="score">0</span> / 10</h2>
+    <div id="stamina-bar"><div id="stamina-fill"></div></div>
+    <span>ENERGÍA</span>
+</div>
+
+<div id="menu">
+    <h1 style="color:#ff66b2; font-size: 40px;">TETO 3D: MANSION</h1>
+    <p>Usa el círculo rosa para moverte</p>
+    <button class="start-btn" onclick="iniciarJuego()">¡EMPEZAR!</button>
+</div>
+
+<div class="controls" id="game-controls" style="display:none">
+    <div id="joystick-zone"></div>
+    <div style="display:flex; gap: 15px; align-items: flex-end;">
+        <div class="touch-btn" id="btn-run" style="background: rgba(255,165,0,0.6);">CORRER</div>
+        <div class="touch-btn" id="btn-jump" style="background: rgba(50,205,50,0.6);">SALTAR</div>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+    let scene, camera, renderer, player, clock;
+    let baguettes = [], itemsRestantes = 10;
+    let score = 0, stamina = 100, corriendo = false, velY = 0;
+    let inputX = 0, inputZ = 0;
+
+    function iniciarJuego() {
+        document.getElementById('menu').style.display = 'none';
+        document.getElementById('game-controls').style.display = 'flex';
+        setup();
+    }
+
+    function setup() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Cielo azul brillante
+        camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        clock = new THREE.Clock();
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        // LUZ TOTAL (Para que no se vea negro)
+        const luzSol = new THREE.DirectionalLight(0xffffff, 1.2);
+        luzSol.position.set(10, 20, 10);
+        scene.add(luzSol);
+        scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+
+        // Suelo de Colores (Tablero de ajedrez para ver movimiento)
+        const sueloGeo = new THREE.PlaneGeometry(100, 100);
+        const sueloMat = new THREE.MeshPhongMaterial({ color: 0x90ee90 }); // Verde pasto
+        const suelo = new THREE.Mesh(sueloGeo, sueloMat);
+        suelo.rotation.x = -Math.PI / 2;
+        scene.add(suelo);
+
+        // Muros de la Mansión (Blancos para que brillen)
+        function crearMuro(w, h, d, x, z) {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshPhongMaterial({color: 0xffffff}));
+            m.position.set(x, h/2, z);
+            scene.add(m);
+        }
+        crearMuro(60, 8, 2, 0, -30); crearMuro(60, 8, 2, 0, 30);
+        crearMuro(2, 8, 60, -30, 0); crearMuro(2, 8, 60, 30, 0);
+        crearMuro(20, 8, 2, -10, 0); crearMuro(2, 8, 20, 10, 10);
+
+        // El Jugador (Teto)
+        player = new THREE.Group();
+        const cuerpo = new THREE.Mesh(new THREE.CapsuleGeometry(0.6, 1.5, 4, 8), new THREE.MeshPhongMaterial({color: 0xff66b2}));
+        cuerpo.position.y = 1.25;
+        player.add(cuerpo);
+        scene.add(player);
+
+        // Esconder Baguettes
+        for(let i=0; i<10; i++) {
+            const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.5, 0.5), new THREE.MeshPhongMaterial({color: 0xffcc00}));
+            b.position.set((Math.random()-0.5)*50, 1, (Math.random()-0.5)*50);
+            scene.add(b);
+            baguettes.push(b);
+        }
+
+        // --- CONTROLES AJUSTADOS ---
+        const jZone = document.getElementById('joystick-zone');
+        jZone.addEventListener('touchmove', (e) => {
+            const r = jZone.getBoundingClientRect();
+            inputX = (e.touches[0].clientX - (r.left + r.width/2)) / 40;
+            inputZ = (e.touches[0].clientY - (r.top + r.height/2)) / 40;
+        });
+        jZone.addEventListener('touchend', () => { inputX = 0; inputZ = 0; });
+
+        document.getElementById('btn-run').ontouchstart = () => { corriendo = true; };
+        document.getElementById('btn-run').ontouchend = () => { corriendo = false; };
+        document.getElementById('btn-jump').ontouchstart = () => { if(player.position.y <= 0.1) velY = 0.35; };
+
+        loop();
+    }
+
+    function loop() {
+        requestAnimationFrame(loop);
+        
+        let velocidad = (corriendo && stamina > 0) ? 0.45 : 0.22;
+        
+        // Stamina
+        if(corriendo && stamina > 0) {
+            stamina -= 0.6;
+        } else if(stamina < 100) {
+            stamina += 0.3;
+        }
+        document.getElementById('stamina-fill').style.width = stamina + "%";
+
+        // Mover
+        player.position.x += inputX * velocidad;
+        player.position.z += inputZ * velocidad;
+
+        // Salto
+        player.position.y += velY;
+        if(player.position.y > 0) velY -= 0.02;
+        else { player.position.y = 0; velY = 0; }
+
+        // Cámara Ajustada
+        camera.position.set(player.position.x, player.position.y + 12, player.position.z + 18);
+        camera.lookAt(player.position);
+
+        // Recoger
+        baguettes.forEach((b, i) => {
+            b.rotation.y += 0.05;
+            if(player.position.distanceTo(b.position) < 2) {
+                scene.remove(b);
+                baguettes.splice(i, 1);
+                score++;
+                document.getElementById('score').innerText = score;
+            }
+        });
+
+        renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+</script>
+</body>
+</html>
